@@ -1,0 +1,25 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "OrderCancelled",
+  "description": "Published when an order is cancelled",
+  "type": "object",
+  "required": ["event", "event_id", "occurred_at", "version", "data"],
+  "properties": {
+    "event": { "type": "string", "const": "OrderCancelled" },
+    "event_id": { "type": "string", "format": "uuid" },
+    "occurred_at": { "type": "string", "format": "date-time" },
+    "version": { "type": "integer", "const": 1 },
+    "correlation_id": { "type": "string", "format": "uuid" },
+    "data": {
+      "type": "object",
+      "required": ["order_id", "reason"],
+      "properties": {
+        "order_id": { "type": "string", "format": "uuid" },
+        "order_number": { "type": "string" },
+        "user_id": { "type": "string", "format": "uuid" },
+        "reason": { "type": "string", "enum": ["user_request", "payment_failed", "out_of_stock", "admin_action"] },
+        "cancelled_by": { "type": "string", "enum": ["customer", "system", "admin"] }
+      }
+    }
+  }
+}

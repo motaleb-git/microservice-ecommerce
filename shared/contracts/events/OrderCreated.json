@@ -1,0 +1,48 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "OrderCreated",
+  "description": "Published when a new order is successfully created",
+  "type": "object",
+  "required": ["event", "event_id", "occurred_at", "version", "data"],
+  "properties": {
+    "event": { "type": "string", "const": "OrderCreated" },
+    "event_id": { "type": "string", "format": "uuid" },
+    "occurred_at": { "type": "string", "format": "date-time" },
+    "version": { "type": "integer", "const": 1 },
+    "correlation_id": { "type": "string", "format": "uuid" },
+    "data": {
+      "type": "object",
+      "required": ["order_id", "user_id", "status", "total", "items"],
+      "properties": {
+        "order_id": { "type": "string", "format": "uuid" },
+        "order_number": { "type": "string" },
+        "user_id": { "type": "string", "format": "uuid" },
+        "status": { "type": "string", "enum": ["PENDING", "PAYMENT_PENDING"] },
+        "subtotal": { "type": "number" },
+        "discount": { "type": "number" },
+        "tax": { "type": "number" },
+        "shipping_cost": { "type": "number" },
+        "total": { "type": "number" },
+        "currency": { "type": "string", "default": "USD" },
+        "coupon_code": { "type": "string" },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["product_id", "sku", "quantity", "unit_price"],
+            "properties": {
+              "product_id": { "type": "string", "format": "uuid" },
+              "variant_id": { "type": "string", "format": "uuid" },
+              "sku": { "type": "string" },
+              "name": { "type": "string" },
+              "quantity": { "type": "integer", "minimum": 1 },
+              "unit_price": { "type": "number" }
+            }
+          }
+        },
+        "shipping_address": { "type": "object" },
+        "billing_address": { "type": "object" }
+      }
+    }
+  }
+}

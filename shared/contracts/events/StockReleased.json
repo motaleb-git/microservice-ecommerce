@@ -1,0 +1,23 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "StockReleased",
+  "description": "Published when a stock reservation is released",
+  "type": "object",
+  "required": ["event", "event_id", "occurred_at", "version", "data"],
+  "properties": {
+    "event": { "type": "string", "const": "StockReleased" },
+    "event_id": { "type": "string", "format": "uuid" },
+    "occurred_at": { "type": "string", "format": "date-time" },
+    "version": { "type": "integer", "const": 1 },
+    "correlation_id": { "type": "string", "format": "uuid" },
+    "data": {
+      "type": "object",
+      "required": ["reservation_id", "order_id", "reason"],
+      "properties": {
+        "reservation_id": { "type": "string", "format": "uuid" },
+        "order_id": { "type": "string", "format": "uuid" },
+        "reason": { "type": "string", "enum": ["payment_failed", "order_cancelled", "expired"] }
+      }
+    }
+  }
+}

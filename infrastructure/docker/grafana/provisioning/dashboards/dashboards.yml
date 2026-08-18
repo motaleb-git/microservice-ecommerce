@@ -1,0 +1,11 @@
+apiVersion: 1
+
+providers:
+  - name: Micro-ecommerce
+    orgId: 1
+    folder: Micro-ecommerce
+    type: file
+    disableDeletion: false
+    editable: true
+    options:
+      path: /etc/grafana/dashboards

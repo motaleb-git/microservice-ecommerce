@@ -1,0 +1,1465 @@
+# =============================================================================
+# Enterprise Microservices E-Commerce Platform
+# Phase 2: Infrastructure - Docker Compose
+#
+# Start:  docker compose up -d
+# Stop:   docker compose down
+# Logs:   docker compose logs -f [service]
+# Status: docker compose ps
+# =============================================================================
+
+name: micro-ecommerce
+
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: micro-ecommerce-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-secret}
+      MYSQL_ROOT_HOST: "%"
+    ports:
+      - "${MYSQL_PORT:-3306}:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./infrastructure/docker/mysql/init:/docker-entrypoint-initdb.d:ro
+    networks:
+      - micro-ecommerce
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-uroot", "-p${MYSQL_ROOT_PASSWORD:-secret}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  redis:
+    image: redis:7-alpine
+    container_name: micro-ecommerce-redis
+    restart: unless-stopped
+    command: redis-server /usr/local/etc/redis/redis.conf
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis_data:/data
+      - ./infrastructure/docker/redis/redis.conf:/usr/local/etc/redis/redis.conf:ro
+    networks:
+      - micro-ecommerce
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  opensearch:
+    image: opensearchproject/opensearch:2.11.1
+    container_name: micro-ecommerce-opensearch
+    restart: unless-stopped
+    environment:
+      discovery.type: single-node
+      plugins.security.disabled: "true"
+      OPENSEARCH_JAVA_OPTS: -Xms512m -Xmx512m
+      DISABLE_INSTALL_DEMO_CONFIG: "true"
+    ports:
+      - "${OPENSEARCH_PORT:-9200}:9200"
+    volumes:
+      - opensearch_data:/usr/share/opensearch/data
+    networks:
+      - micro-ecommerce
+    healthcheck:
+      test: ["CMD-SHELL", "curl -s http://localhost:9200 >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 40s
+
+  rabbitmq:
+    image: rabbitmq:3-management-alpine
+    container_name: micro-ecommerce-rabbitmq
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-guest}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-guest}
+    ports:
+      - "${RABBITMQ_PORT:-5672}:5672"
+      - "${RABBITMQ_MANAGEMENT_PORT:-15672}:15672"
+      - "${RABBITMQ_PROMETHEUS_PORT:-15692}:15692"
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+      - ./infrastructure/docker/rabbitmq/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro
+      - ./infrastructure/docker/rabbitmq/definitions.json:/etc/rabbitmq/definitions.json:ro
+      - ./infrastructure/docker/rabbitmq/enabled_plugins:/etc/rabbitmq/enabled_plugins:ro
+    networks:
+      - micro-ecommerce
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 30s
+
+  minio:
+    image: minio/minio:latest
+    container_name: micro-ecommerce-minio
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minioadmin}
+    ports:
+      - "${MINIO_PORT:-9000}:9000"
+      - "${MINIO_CONSOLE_PORT:-9001}:9001"
+    volumes:
+      - minio_data:/data
+    networks:
+      - micro-ecommerce
+    healthcheck:
+      test: ["CMD-SHELL", "timeout 5s bash -c ':> /dev/tcp/127.0.0.1/9000' || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  minio-init:
+    image: minio/mc:latest
+    container_name: micro-ecommerce-minio-init
+    depends_on:
+      minio:
+        condition: service_healthy
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minioadmin}
+      MINIO_BUCKET: ${MINIO_BUCKET:-media}
+    entrypoint: >
+      /bin/sh -c "
+      mc alias set local http://minio:9000 $$MINIO_ROOT_USER $$MINIO_ROOT_PASSWORD &&
+      mc mb --ignore-existing local/$$MINIO_BUCKET &&
+      mc anonymous set download local/$$MINIO_BUCKET/public &&
+      echo 'MinIO bucket initialized: '$$MINIO_BUCKET
+      "
+    networks:
+      - micro-ecommerce
+
+  nginx:
+    image: nginx:alpine
+    container_name: micro-ecommerce-nginx
+    restart: unless-stopped
+    ports:
+      - "${NGINX_PORT:-80}:80"
+    volumes:
+      - ./infrastructure/nginx/conf.d:/etc/nginx/conf.d:ro
+    depends_on:
+      api-gateway:
+        condition: service_healthy
+    networks:
+      - micro-ecommerce
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  api-gateway:
+    build:
+      context: ./services/api-gateway
+      dockerfile: Dockerfile
+    container_name: micro-ecommerce-api-gateway
+    restart: unless-stopped
+    environment:
+      APP_NAME: "API Gateway"
+      APP_ENV: local
+      APP_DEBUG: "true"
+      LOG_CHANNEL: stderr
+      LOG_STDERR_FORMATTER: Monolog\Formatter\JsonFormatter
+      APP_URL: http://localhost:${API_GATEWAY_PORT:-8000}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      CACHE_STORE: redis
+      SESSION_DRIVER: array
+      QUEUE_CONNECTION: sync
+      GATEWAY_RATE_LIMIT: ${GATEWAY_RATE_LIMIT:-120}
+      GATEWAY_JWT_VALIDATION: "true"
+      AUTH_SERVICE_URL: http://auth-service:8000
+      AUTH_SERVICE_VALIDATE_URL: http://auth-service:8000/internal/v1/tokens/validate
+      USER_SERVICE_URL: http://user-service:8000
+      CATALOG_SERVICE_URL: http://catalog-service:8000
+      INVENTORY_SERVICE_URL: http://inventory-service:8000
+      CART_SERVICE_URL: http://cart-service:8000
+      ORDER_SERVICE_URL: http://order-service:8000
+      PAYMENT_SERVICE_URL: http://payment-service:8000
+      SHIPPING_SERVICE_URL: http://shipping-service:8000
+      COUPON_SERVICE_URL: http://coupon-service:8000
+      REVIEW_SERVICE_URL: http://review-service:8000
+      SEARCH_SERVICE_URL: http://search-service:8000
+      MEDIA_SERVICE_URL: http://media-service:8000
+      ANALYTICS_SERVICE_URL: http://analytics-service:8000
+    ports:
+      - "${API_GATEWAY_PORT:-8000}:8000"
+    depends_on:
+      redis:
+        condition: service_healthy
+      auth-service:
+        condition: service_healthy
+    networks:
+      - micro-ecommerce
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  auth-service:
+    build:
+      context: .
+      dockerfile: services/auth-service/Dockerfile
+    container_name: micro-ecommerce-auth-service
+    restart: unless-stopped
+    environment:
+      APP_NAME: "Auth Service"
+      APP_ENV: local
+      APP_DEBUG: "true"
+      LOG_CHANNEL: stderr
+      LOG_STDERR_FORMATTER: Monolog\Formatter\JsonFormatter
+      APP_URL: http://localhost:${AUTH_SERVICE_PORT:-8001}
+      DB_CONNECTION: mysql
+      DB_HOST: mysql
+      DB_PORT: 3306
+      DB_DATABASE: auth_db
+      DB_USERNAME: ${MYSQL_USER:-ecommerce}
+      DB_PASSWORD: ${MYSQL_PASSWORD:-ecommerce_secret}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      CACHE_STORE: redis
+      SESSION_DRIVER: array
+      QUEUE_CONNECTION: sync
+      JWT_SECRET: ${JWT_SECRET:-change-me-in-production}
+      JWT_ACCESS_TTL: ${JWT_ACCESS_TTL:-3600}
+      JWT_REFRESH_TTL: ${JWT_REFRESH_TTL:-604800}
+      USER_SERVICE_PROVISION_URL: http://user-service:8000/internal/v1/users/provision
+      MESSAGING_ENABLED: "true"
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: 5672
+      RABBITMQ_USER: ${RABBITMQ_USER:-guest}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-guest}
+      RABBITMQ_VHOST: /
+      RABBITMQ_EXCHANGE: ecommerce.events
+    ports:
+      - "${AUTH_SERVICE_PORT:-8001}:8000"
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - micro-ecommerce
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 40s
+
+  user-service:
+    build:
+      context: .
+      dockerfile: services/user-service/Dockerfile
+    container_name: micro-ecommerce-user-service
+    restart: unless-stopped
+    environment:
+      APP_NAME: "User Service"
+      APP_ENV: local
+      APP_DEBUG: "true"
+      LOG_CHANNEL: stderr
+      LOG_STDERR_FORMATTER: Monolog\Formatter\JsonFormatter
+      APP_URL: http://localhost:${USER_SERVICE_PORT:-8002}
+      DB_CONNECTION: mysql
+      DB_HOST: mysql
+      DB_PORT: 3306
+      DB_DATABASE: user_db
+      DB_USERNAME: ${MYSQL_USER:-ecommerce}
+      DB_PASSWORD: ${MYSQL_PASSWORD:-ecommerce_secret}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      CACHE_STORE: redis
+      SESSION_DRIVER: array
+      QUEUE_CONNECTION: sync
+      AUTH_SERVICE_VALIDATE_URL: http://auth-service:8000/internal/v1/tokens/validate
+      MESSAGING_ENABLED: "true"
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: 5672
+      RABBITMQ_USER: ${RABBITMQ_USER:-guest}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-guest}
+      RABBITMQ_VHOST: /
+      RABBITMQ_EXCHANGE: ecommerce.events
+      RABBITMQ_QUEUE: user.events
+    ports:
+      - "${USER_SERVICE_PORT:-8002}:8000"
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - micro-ecommerce
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 40s
+
+  catalog-service:
+    build:
+      context: .
+      dockerfile: services/catalog-service/Dockerfile
+    container_name: micro-ecommerce-catalog-service
+    restart: unless-stopped
+    environment:
+      APP_NAME: "Catalog Service"
+      APP_ENV: local
+      APP_DEBUG: "true"
+      LOG_CHANNEL: stderr
+      LOG_STDERR_FORMATTER: Monolog\Formatter\JsonFormatter
+      APP_URL: http://localhost:${CATALOG_SERVICE_PORT:-8003}
+      DB_CONNECTION: mysql
+      DB_HOST: mysql
+      DB_PORT: 3306
+      DB_DATABASE: catalog_db
+      DB_USERNAME: ${MYSQL_USER:-ecommerce}
+      DB_PASSWORD: ${MYSQL_PASSWORD:-ecommerce_secret}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      CACHE_STORE: redis
+      SESSION_DRIVER: array
+      QUEUE_CONNECTION: sync
+      AUTH_SERVICE_VALIDATE_URL: http://auth-service:8000/internal/v1/tokens/validate
+      MESSAGING_ENABLED: "true"
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: 5672
+      RABBITMQ_USER: ${RABBITMQ_USER:-guest}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-guest}
+      RABBITMQ_VHOST: /
+      RABBITMQ_EXCHANGE: ecommerce.events
+    ports:
+      - "${CATALOG_SERVICE_PORT:-8003}:8000"
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - micro-ecommerce
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 40s
+
+  inventory-service:
+    build:
+      context: .
+      dockerfile: services/inventory-service/Dockerfile
+    container_name: micro-ecommerce-inventory-service
+    restart: unless-stopped
+    environment:
+      APP_NAME: "Inventory Service"
+      APP_ENV: local
+      APP_DEBUG: "true"
+      LOG_CHANNEL: stderr
+      LOG_STDERR_FORMATTER: Monolog\Formatter\JsonFormatter
+      APP_URL: http://localhost:${INVENTORY_SERVICE_PORT:-8004}
+      DB_CONNECTION: mysql
+      DB_HOST: mysql
+      DB_PORT: 3306
+      DB_DATABASE: inventory_db
+      DB_USERNAME: ${MYSQL_USER:-ecommerce}
+      DB_PASSWORD: ${MYSQL_PASSWORD:-ecommerce_secret}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      CACHE_STORE: redis
+      SESSION_DRIVER: array
+      QUEUE_CONNECTION: sync
+      AUTH_SERVICE_VALIDATE_URL: http://auth-service:8000/internal/v1/tokens/validate
+      MESSAGING_ENABLED: "true"
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: 5672
+      RABBITMQ_USER: ${RABBITMQ_USER:-guest}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-guest}
+      RABBITMQ_VHOST: /
+      RABBITMQ_EXCHANGE: ecommerce.events
+    ports:
+      - "${INVENTORY_SERVICE_PORT:-8004}:8000"
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - micro-ecommerce
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 40s
+
+  cart-service:
+    build:
+      context: .
+      dockerfile: services/cart-service/Dockerfile
+    container_name: micro-ecommerce-cart-service
+    restart: unless-stopped
+    environment:
+      APP_NAME: "Cart Service"
+      APP_ENV: local
+      APP_DEBUG: "true"
+      LOG_CHANNEL: stderr
+      LOG_STDERR_FORMATTER: Monolog\Formatter\JsonFormatter
+      APP_URL: http://localhost:${CART_SERVICE_PORT:-8005}
+      DB_CONNECTION: mysql
+      DB_HOST: mysql
+      DB_PORT: 3306
+      DB_DATABASE: cart_db
+      DB_USERNAME: ${MYSQL_USER:-ecommerce}
+      DB_PASSWORD: ${MYSQL_PASSWORD:-ecommerce_secret}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      CACHE_STORE: redis
+      SESSION_DRIVER: array
+      QUEUE_CONNECTION: sync
+      AUTH_SERVICE_VALIDATE_URL: http://auth-service:8000/internal/v1/tokens/validate
+      CATALOG_SERVICE_PRODUCT_URL: http://catalog-service:8000/internal/v1/products
+      INVENTORY_SERVICE_CHECK_URL: http://inventory-service:8000/internal/v1/stock/check
+      COUPON_SERVICE_VALIDATE_URL: http://coupon-service:8000/internal/v1/coupons/validate
+      CART_GUEST_TTL: 604800
+      MESSAGING_ENABLED: "true"
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: 5672
+      RABBITMQ_USER: ${RABBITMQ_USER:-guest}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-guest}
+      RABBITMQ_VHOST: /
+      RABBITMQ_EXCHANGE: ecommerce.events
+    ports:
+      - "${CART_SERVICE_PORT:-8005}:8000"
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - micro-ecommerce
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 40s
+
+  order-service:
+    build:
+      context: .
+      dockerfile: services/order-service/Dockerfile
+    container_name: micro-ecommerce-order-service
+    restart: unless-stopped
+    environment:
+      APP_NAME: "Order Service"
+      APP_ENV: local
+      APP_DEBUG: "true"
+      LOG_CHANNEL: stderr
+      LOG_STDERR_FORMATTER: Monolog\Formatter\JsonFormatter
+      APP_URL: http://localhost:${ORDER_SERVICE_PORT:-8006}
+      DB_CONNECTION: mysql
+      DB_HOST: mysql
+      DB_PORT: 3306
+      DB_DATABASE: order_db
+      DB_USERNAME: ${MYSQL_USER:-ecommerce}
+      DB_PASSWORD: ${MYSQL_PASSWORD:-ecommerce_secret}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      CACHE_STORE: redis
+      SESSION_DRIVER: array
+      QUEUE_CONNECTION: sync
+      AUTH_SERVICE_VALIDATE_URL: http://auth-service:8000/internal/v1/tokens/validate
+      CART_SERVICE_SHOW_URL: http://cart-service:8000/internal/v1/carts
+      CART_SERVICE_CHECKOUT_URL: http://cart-service:8000/internal/v1/carts
+      CATALOG_SERVICE_PRICE_URL: http://catalog-service:8000/internal/v1/products
+      INVENTORY_SERVICE_RESERVE_URL: http://inventory-service:8000/internal/v1/stock/reserve
+      INVENTORY_SERVICE_RELEASE_URL: http://inventory-service:8000/internal/v1/stock/release
+      USER_SERVICE_DEFAULT_ADDRESS_URL: http://user-service:8000/internal/v1/users
+      MESSAGING_ENABLED: "true"
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: 5672
+      RABBITMQ_USER: ${RABBITMQ_USER:-guest}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-guest}
+      RABBITMQ_VHOST: /
+      RABBITMQ_EXCHANGE: ecommerce.events
+      RABBITMQ_QUEUE: order.events
+    ports:
+      - "${ORDER_SERVICE_PORT:-8006}:8000"
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - micro-ecommerce
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 40s
+
+  payment-service:
+    build:
+      context: .
+      dockerfile: services/payment-service/Dockerfile
+    container_name: micro-ecommerce-payment-service
+    restart: unless-stopped
+    environment:
+      APP_NAME: "Payment Service"
+      APP_ENV: local
+      APP_DEBUG: "true"
+      LOG_CHANNEL: stderr
+      LOG_STDERR_FORMATTER: Monolog\Formatter\JsonFormatter
+      APP_URL: http://localhost:${PAYMENT_SERVICE_PORT:-8007}
+      DB_CONNECTION: mysql
+      DB_HOST: mysql
+      DB_PORT: 3306
+      DB_DATABASE: payment_db
+      DB_USERNAME: ${MYSQL_USER:-ecommerce}
+      DB_PASSWORD: ${MYSQL_PASSWORD:-ecommerce_secret}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      CACHE_STORE: redis
+      SESSION_DRIVER: array
+      QUEUE_CONNECTION: sync
+      AUTH_SERVICE_VALIDATE_URL: http://auth-service:8000/internal/v1/tokens/validate
+      ORDER_SERVICE_SHOW_URL: http://order-service:8000/internal/v1/orders
+      ORDER_SERVICE_STATUS_URL: http://order-service:8000/internal/v1/orders
+      PAYMENT_CHECKOUT_BASE_URL: https://checkout.local/pay
+      PAYMENT_SIMULATE_FAILURES: "false"
+      STRIPE_WEBHOOK_SECRET: local-webhook-secret
+      PAYPAL_WEBHOOK_SECRET: local-webhook-secret
+      SSLCOMMERZ_WEBHOOK_SECRET: local-webhook-secret
+      MESSAGING_ENABLED: "true"
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: 5672
+      RABBITMQ_USER: ${RABBITMQ_USER:-guest}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-guest}
+      RABBITMQ_VHOST: /
+      RABBITMQ_EXCHANGE: ecommerce.events
+    ports:
+      - "${PAYMENT_SERVICE_PORT:-8007}:8000"
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - micro-ecommerce
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 40s
+
+  shipping-service:
+    build:
+      context: .
+      dockerfile: services/shipping-service/Dockerfile
+    container_name: micro-ecommerce-shipping-service
+    restart: unless-stopped
+    environment:
+      APP_NAME: "Shipping Service"
+      APP_ENV: local
+      APP_DEBUG: "true"
+      LOG_CHANNEL: stderr
+      LOG_STDERR_FORMATTER: Monolog\Formatter\JsonFormatter
+      APP_URL: http://localhost:${SHIPPING_SERVICE_PORT:-8008}
+      DB_CONNECTION: mysql
+      DB_HOST: mysql
+      DB_PORT: 3306
+      DB_DATABASE: shipping_db
+      DB_USERNAME: ${MYSQL_USER:-ecommerce}
+      DB_PASSWORD: ${MYSQL_PASSWORD:-ecommerce_secret}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      CACHE_STORE: redis
+      SESSION_DRIVER: array
+      QUEUE_CONNECTION: sync
+      AUTH_SERVICE_VALIDATE_URL: http://auth-service:8000/internal/v1/tokens/validate
+      ORDER_SERVICE_SHOW_URL: http://order-service:8000/internal/v1/orders
+      ORDER_SERVICE_STATUS_URL: http://order-service:8000/internal/v1/orders
+      MESSAGING_ENABLED: "true"
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: 5672
+      RABBITMQ_USER: ${RABBITMQ_USER:-guest}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-guest}
+      RABBITMQ_VHOST: /
+      RABBITMQ_EXCHANGE: ecommerce.events
+    ports:
+      - "${SHIPPING_SERVICE_PORT:-8008}:8000"
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - micro-ecommerce
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 40s
+
+  coupon-service:
+    build:
+      context: .
+      dockerfile: services/coupon-service/Dockerfile
+    container_name: micro-ecommerce-coupon-service
+    restart: unless-stopped
+    environment:
+      APP_NAME: "Coupon Service"
+      APP_ENV: local
+      APP_DEBUG: "true"
+      LOG_CHANNEL: stderr
+      LOG_STDERR_FORMATTER: Monolog\Formatter\JsonFormatter
+      APP_URL: http://localhost:${COUPON_SERVICE_PORT:-8009}
+      DB_CONNECTION: mysql
+      DB_HOST: mysql
+      DB_PORT: 3306
+      DB_DATABASE: coupon_db
+      DB_USERNAME: ${MYSQL_USER:-ecommerce}
+      DB_PASSWORD: ${MYSQL_PASSWORD:-ecommerce_secret}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      CACHE_STORE: redis
+      SESSION_DRIVER: array
+      QUEUE_CONNECTION: sync
+      AUTH_SERVICE_VALIDATE_URL: http://auth-service:8000/internal/v1/tokens/validate
+      AUTH_ADMIN_ROLES: admin
+      MESSAGING_ENABLED: "true"
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: 5672
+      RABBITMQ_USER: ${RABBITMQ_USER:-guest}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-guest}
+      RABBITMQ_VHOST: /
+      RABBITMQ_EXCHANGE: ecommerce.events
+    ports:
+      - "${COUPON_SERVICE_PORT:-8009}:8000"
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - micro-ecommerce
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 40s
+
+  review-service:
+    build:
+      context: .
+      dockerfile: services/review-service/Dockerfile
+    container_name: micro-ecommerce-review-service
+    restart: unless-stopped
+    environment:
+      APP_NAME: "Review Service"
+      APP_ENV: local
+      APP_DEBUG: "true"
+      LOG_CHANNEL: stderr
+      LOG_STDERR_FORMATTER: Monolog\Formatter\JsonFormatter
+      APP_URL: http://localhost:${REVIEW_SERVICE_PORT:-8010}
+      DB_CONNECTION: mysql
+      DB_HOST: mysql
+      DB_PORT: 3306
+      DB_DATABASE: review_db
+      DB_USERNAME: ${MYSQL_USER:-ecommerce}
+      DB_PASSWORD: ${MYSQL_PASSWORD:-ecommerce_secret}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      CACHE_STORE: redis
+      SESSION_DRIVER: array
+      QUEUE_CONNECTION: sync
+      AUTH_SERVICE_VALIDATE_URL: http://auth-service:8000/internal/v1/tokens/validate
+      AUTH_ADMIN_ROLES: admin
+      CATALOG_SERVICE_PRODUCT_URL: http://catalog-service:8000/internal/v1/products
+      ORDER_SERVICE_USER_ORDERS_URL: http://order-service:8000/internal/v1/users
+      REVIEWS_AUTO_APPROVE: "false"
+      MESSAGING_ENABLED: "true"
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: 5672
+      RABBITMQ_USER: ${RABBITMQ_USER:-guest}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-guest}
+      RABBITMQ_VHOST: /
+      RABBITMQ_EXCHANGE: ecommerce.events
+    ports:
+      - "${REVIEW_SERVICE_PORT:-8010}:8000"
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - micro-ecommerce
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 40s
+
+  notification-service:
+    build:
+      context: .
+      dockerfile: services/notification-service/Dockerfile
+    container_name: micro-ecommerce-notification-service
+    restart: unless-stopped
+    environment:
+      APP_NAME: "Notification Service"
+      APP_ENV: local
+      APP_DEBUG: "true"
+      LOG_CHANNEL: stderr
+      LOG_STDERR_FORMATTER: Monolog\Formatter\JsonFormatter
+      APP_URL: http://localhost:${NOTIFICATION_SERVICE_PORT:-8011}
+      DB_CONNECTION: mysql
+      DB_HOST: mysql
+      DB_PORT: 3306
+      DB_DATABASE: notification_db
+      DB_USERNAME: ${MYSQL_USER:-ecommerce}
+      DB_PASSWORD: ${MYSQL_PASSWORD:-ecommerce_secret}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      CACHE_STORE: redis
+      SESSION_DRIVER: array
+      QUEUE_CONNECTION: sync
+      MAIL_MAILER: log
+      AUTH_SERVICE_VALIDATE_URL: http://auth-service:8000/internal/v1/tokens/validate
+      USER_SERVICE_PROFILE_URL: http://user-service:8000/internal/v1/users
+      NOTIFICATION_ADMIN_EMAIL: admin@example.com
+      MESSAGING_ENABLED: "true"
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: 5672
+      RABBITMQ_USER: ${RABBITMQ_USER:-guest}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-guest}
+      RABBITMQ_VHOST: /
+      RABBITMQ_EXCHANGE: ecommerce.events
+      RABBITMQ_QUEUE: notification.events
+    ports:
+      - "${NOTIFICATION_SERVICE_PORT:-8011}:8000"
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - micro-ecommerce
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 40s
+
+  search-service:
+    build:
+      context: .
+      dockerfile: services/search-service/Dockerfile
+    container_name: micro-ecommerce-search-service
+    restart: unless-stopped
+    environment:
+      APP_NAME: "Search Service"
+      APP_ENV: local
+      APP_DEBUG: "true"
+      LOG_CHANNEL: stderr
+      LOG_STDERR_FORMATTER: Monolog\Formatter\JsonFormatter
+      APP_URL: http://localhost:${SEARCH_SERVICE_PORT:-8012}
+      DB_CONNECTION: sqlite
+      DB_DATABASE: /var/www/services/search-service/database/database.sqlite
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      CACHE_STORE: redis
+      SESSION_DRIVER: array
+      QUEUE_CONNECTION: sync
+      SEARCH_DRIVER: opensearch
+      OPENSEARCH_URL: http://opensearch:9200
+      OPENSEARCH_INDEX: products
+      MESSAGING_ENABLED: "true"
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: 5672
+      RABBITMQ_USER: ${RABBITMQ_USER:-guest}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-guest}
+      RABBITMQ_VHOST: /
+      RABBITMQ_EXCHANGE: ecommerce.events
+      RABBITMQ_QUEUE: search.events
+    ports:
+      - "${SEARCH_SERVICE_PORT:-8012}:8000"
+    depends_on:
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      opensearch:
+        condition: service_healthy
+    networks:
+      - micro-ecommerce
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 40s
+
+  analytics-service:
+    build:
+      context: .
+      dockerfile: services/analytics-service/Dockerfile
+    container_name: micro-ecommerce-analytics-service
+    restart: unless-stopped
+    environment:
+      APP_NAME: "Analytics Service"
+      APP_ENV: local
+      APP_DEBUG: "true"
+      LOG_CHANNEL: stderr
+      LOG_STDERR_FORMATTER: Monolog\Formatter\JsonFormatter
+      APP_URL: http://localhost:${ANALYTICS_SERVICE_PORT:-8014}
+      DB_CONNECTION: mysql
+      DB_HOST: mysql
+      DB_PORT: 3306
+      DB_DATABASE: analytics_db
+      DB_USERNAME: ${MYSQL_USER:-ecommerce}
+      DB_PASSWORD: ${MYSQL_PASSWORD:-ecommerce_secret}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      CACHE_STORE: redis
+      SESSION_DRIVER: array
+      QUEUE_CONNECTION: sync
+      AUTH_SERVICE_VALIDATE_URL: http://auth-service:8000/internal/v1/tokens/validate
+      AUTH_ADMIN_ROLES: admin
+      MESSAGING_ENABLED: "true"
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: 5672
+      RABBITMQ_USER: ${RABBITMQ_USER:-guest}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-guest}
+      RABBITMQ_VHOST: /
+      RABBITMQ_EXCHANGE: ecommerce.events
+      RABBITMQ_QUEUE: analytics.events
+    ports:
+      - "${ANALYTICS_SERVICE_PORT:-8014}:8000"
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - micro-ecommerce
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 40s
+
+  media-service:
+    build:
+      context: .
+      dockerfile: services/media-service/Dockerfile
+    container_name: micro-ecommerce-media-service
+    restart: unless-stopped
+    environment:
+      APP_NAME: "Media Service"
+      APP_ENV: local
+      APP_DEBUG: "true"
+      LOG_CHANNEL: stderr
+      LOG_STDERR_FORMATTER: Monolog\Formatter\JsonFormatter
+      APP_URL: http://localhost:${MEDIA_SERVICE_PORT:-8013}
+      DB_CONNECTION: mysql
+      DB_HOST: mysql
+      DB_PORT: 3306
+      DB_DATABASE: media_db
+      DB_USERNAME: ${MYSQL_USER:-ecommerce}
+      DB_PASSWORD: ${MYSQL_PASSWORD:-ecommerce_secret}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      CACHE_STORE: redis
+      SESSION_DRIVER: array
+      QUEUE_CONNECTION: sync
+      FILESYSTEM_DISK: s3
+      MEDIA_DISK: s3
+      MEDIA_PUBLIC_URL: http://localhost:${MINIO_PORT:-9000}/media
+      AUTH_SERVICE_VALIDATE_URL: http://auth-service:8000/internal/v1/tokens/validate
+      AUTH_ADMIN_ROLES: admin
+      AWS_ACCESS_KEY_ID: ${MINIO_ROOT_USER:-minioadmin}
+      AWS_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:-minioadmin}
+      AWS_DEFAULT_REGION: us-east-1
+      AWS_BUCKET: ${MINIO_BUCKET:-media}
+      AWS_URL: http://localhost:${MINIO_PORT:-9000}/media
+      AWS_ENDPOINT: http://minio:9000
+      AWS_USE_PATH_STYLE_ENDPOINT: "true"
+      MESSAGING_ENABLED: "true"
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: 5672
+      RABBITMQ_USER: ${RABBITMQ_USER:-guest}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-guest}
+      RABBITMQ_VHOST: /
+      RABBITMQ_EXCHANGE: ecommerce.events
+      RABBITMQ_QUEUE: media.events
+    ports:
+      - "${MEDIA_SERVICE_PORT:-8013}:8000"
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    networks:
+      - micro-ecommerce
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 40s
+
+  media-consumer:
+    build:
+      context: .
+      dockerfile: services/media-service/Dockerfile
+    container_name: micro-ecommerce-media-consumer
+    restart: unless-stopped
+    command: ["php", "artisan", "messaging:consume"]
+    environment:
+      APP_NAME: "Media Consumer"
+      APP_ENV: local
+      APP_DEBUG: "true"
+      LOG_CHANNEL: stderr
+      LOG_STDERR_FORMATTER: Monolog\Formatter\JsonFormatter
+      DB_CONNECTION: mysql
+      DB_HOST: mysql
+      DB_PORT: 3306
+      DB_DATABASE: media_db
+      DB_USERNAME: ${MYSQL_USER:-ecommerce}
+      DB_PASSWORD: ${MYSQL_PASSWORD:-ecommerce_secret}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      CACHE_STORE: redis
+      SESSION_DRIVER: array
+      QUEUE_CONNECTION: sync
+      FILESYSTEM_DISK: s3
+      MEDIA_DISK: s3
+      MEDIA_PUBLIC_URL: http://localhost:${MINIO_PORT:-9000}/media
+      AWS_ACCESS_KEY_ID: ${MINIO_ROOT_USER:-minioadmin}
+      AWS_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:-minioadmin}
+      AWS_DEFAULT_REGION: us-east-1
+      AWS_BUCKET: ${MINIO_BUCKET:-media}
+      AWS_URL: http://localhost:${MINIO_PORT:-9000}/media
+      AWS_ENDPOINT: http://minio:9000
+      AWS_USE_PATH_STYLE_ENDPOINT: "true"
+      MESSAGING_ENABLED: "true"
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: 5672
+      RABBITMQ_USER: ${RABBITMQ_USER:-guest}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-guest}
+      RABBITMQ_VHOST: /
+      RABBITMQ_EXCHANGE: ecommerce.events
+      RABBITMQ_QUEUE: media.events
+    depends_on:
+      media-service:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - micro-ecommerce
+
+  customer-web:
+    build:
+      context: ./frontend/customer-web
+      dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000/api/v1}
+    container_name: micro-ecommerce-customer-web
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      HOSTNAME: 0.0.0.0
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000/api/v1}
+    ports:
+      - "${CUSTOMER_WEB_PORT:-3000}:3000"
+    depends_on:
+      api-gateway:
+        condition: service_healthy
+    networks:
+      - micro-ecommerce
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3000').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 8
+      start_period: 40s
+
+  admin-dashboard:
+    build:
+      context: ./admin/dashboard
+      dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000/api/v1}
+    container_name: micro-ecommerce-admin-dashboard
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: 3001
+      HOSTNAME: 0.0.0.0
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000/api/v1}
+    ports:
+      - "${ADMIN_DASHBOARD_PORT:-3001}:3001"
+    depends_on:
+      api-gateway:
+        condition: service_healthy
+    networks:
+      - micro-ecommerce
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3001').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 8
+      start_period: 40s
+
+  notification-consumer:
+    build:
+      context: .
+      dockerfile: services/notification-service/Dockerfile
+    container_name: micro-ecommerce-notification-consumer
+    restart: unless-stopped
+    command: ["php", "artisan", "messaging:consume"]
+    environment:
+      APP_NAME: "Notification Consumer"
+      APP_ENV: local
+      APP_DEBUG: "true"
+      LOG_CHANNEL: stderr
+      LOG_STDERR_FORMATTER: Monolog\Formatter\JsonFormatter
+      DB_CONNECTION: mysql
+      DB_HOST: mysql
+      DB_PORT: 3306
+      DB_DATABASE: notification_db
+      DB_USERNAME: ${MYSQL_USER:-ecommerce}
+      DB_PASSWORD: ${MYSQL_PASSWORD:-ecommerce_secret}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      CACHE_STORE: redis
+      SESSION_DRIVER: array
+      QUEUE_CONNECTION: sync
+      MAIL_MAILER: log
+      AUTH_SERVICE_VALIDATE_URL: http://auth-service:8000/internal/v1/tokens/validate
+      USER_SERVICE_PROFILE_URL: http://user-service:8000/internal/v1/users
+      NOTIFICATION_ADMIN_EMAIL: admin@example.com
+      MESSAGING_ENABLED: "true"
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: 5672
+      RABBITMQ_USER: ${RABBITMQ_USER:-guest}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-guest}
+      RABBITMQ_VHOST: /
+      RABBITMQ_EXCHANGE: ecommerce.events
+      RABBITMQ_QUEUE: notification.events
+    depends_on:
+      notification-service:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - micro-ecommerce
+
+  analytics-consumer:
+    build:
+      context: .
+      dockerfile: services/analytics-service/Dockerfile
+    container_name: micro-ecommerce-analytics-consumer
+    restart: unless-stopped
+    command: ["php", "artisan", "messaging:consume"]
+    environment:
+      APP_NAME: "Analytics Consumer"
+      APP_ENV: local
+      APP_DEBUG: "true"
+      LOG_CHANNEL: stderr
+      LOG_STDERR_FORMATTER: Monolog\Formatter\JsonFormatter
+      DB_CONNECTION: mysql
+      DB_HOST: mysql
+      DB_PORT: 3306
+      DB_DATABASE: analytics_db
+      DB_USERNAME: ${MYSQL_USER:-ecommerce}
+      DB_PASSWORD: ${MYSQL_PASSWORD:-ecommerce_secret}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      CACHE_STORE: redis
+      SESSION_DRIVER: array
+      QUEUE_CONNECTION: sync
+      AUTH_SERVICE_VALIDATE_URL: http://auth-service:8000/internal/v1/tokens/validate
+      AUTH_ADMIN_ROLES: admin
+      MESSAGING_ENABLED: "true"
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: 5672
+      RABBITMQ_USER: ${RABBITMQ_USER:-guest}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-guest}
+      RABBITMQ_VHOST: /
+      RABBITMQ_EXCHANGE: ecommerce.events
+      RABBITMQ_QUEUE: analytics.events
+    depends_on:
+      analytics-service:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - micro-ecommerce
+
+  search-consumer:
+    build:
+      context: .
+      dockerfile: services/search-service/Dockerfile
+    container_name: micro-ecommerce-search-consumer
+    restart: unless-stopped
+    command: ["php", "artisan", "messaging:consume"]
+    environment:
+      APP_NAME: "Search Consumer"
+      APP_ENV: local
+      APP_DEBUG: "true"
+      LOG_CHANNEL: stderr
+      LOG_STDERR_FORMATTER: Monolog\Formatter\JsonFormatter
+      DB_CONNECTION: sqlite
+      DB_DATABASE: /var/www/services/search-service/database/database.sqlite
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      CACHE_STORE: redis
+      SESSION_DRIVER: array
+      QUEUE_CONNECTION: sync
+      SEARCH_DRIVER: opensearch
+      OPENSEARCH_URL: http://opensearch:9200
+      OPENSEARCH_INDEX: products
+      MESSAGING_ENABLED: "true"
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: 5672
+      RABBITMQ_USER: ${RABBITMQ_USER:-guest}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-guest}
+      RABBITMQ_VHOST: /
+      RABBITMQ_EXCHANGE: ecommerce.events
+      RABBITMQ_QUEUE: search.events
+    depends_on:
+      search-service:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      opensearch:
+        condition: service_healthy
+    networks:
+      - micro-ecommerce
+
+  user-consumer:
+    build:
+      context: .
+      dockerfile: services/user-service/Dockerfile
+    container_name: micro-ecommerce-user-consumer
+    restart: unless-stopped
+    command: ["php", "artisan", "messaging:consume"]
+    environment:
+      APP_NAME: "User Consumer"
+      APP_ENV: local
+      APP_DEBUG: "true"
+      LOG_CHANNEL: stderr
+      LOG_STDERR_FORMATTER: Monolog\Formatter\JsonFormatter
+      DB_CONNECTION: mysql
+      DB_HOST: mysql
+      DB_PORT: 3306
+      DB_DATABASE: user_db
+      DB_USERNAME: ${MYSQL_USER:-ecommerce}
+      DB_PASSWORD: ${MYSQL_PASSWORD:-ecommerce_secret}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      CACHE_STORE: redis
+      SESSION_DRIVER: array
+      QUEUE_CONNECTION: sync
+      AUTH_SERVICE_VALIDATE_URL: http://auth-service:8000/internal/v1/tokens/validate
+      MESSAGING_ENABLED: "true"
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: 5672
+      RABBITMQ_USER: ${RABBITMQ_USER:-guest}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-guest}
+      RABBITMQ_VHOST: /
+      RABBITMQ_EXCHANGE: ecommerce.events
+      RABBITMQ_QUEUE: user.events
+    depends_on:
+      user-service:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - micro-ecommerce
+
+  order-consumer:
+    build:
+      context: .
+      dockerfile: services/order-service/Dockerfile
+    container_name: micro-ecommerce-order-consumer
+    restart: unless-stopped
+    command: ["php", "artisan", "messaging:consume"]
+    environment:
+      APP_NAME: "Order Consumer"
+      APP_ENV: local
+      APP_DEBUG: "true"
+      LOG_CHANNEL: stderr
+      LOG_STDERR_FORMATTER: Monolog\Formatter\JsonFormatter
+      DB_CONNECTION: mysql
+      DB_HOST: mysql
+      DB_PORT: 3306
+      DB_DATABASE: order_db
+      DB_USERNAME: ${MYSQL_USER:-ecommerce}
+      DB_PASSWORD: ${MYSQL_PASSWORD:-ecommerce_secret}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      CACHE_STORE: redis
+      SESSION_DRIVER: array
+      QUEUE_CONNECTION: sync
+      AUTH_SERVICE_VALIDATE_URL: http://auth-service:8000/internal/v1/tokens/validate
+      CART_SERVICE_SHOW_URL: http://cart-service:8000/internal/v1/carts
+      CART_SERVICE_CHECKOUT_URL: http://cart-service:8000/internal/v1/carts
+      CATALOG_SERVICE_PRICE_URL: http://catalog-service:8000/internal/v1/products
+      INVENTORY_SERVICE_RESERVE_URL: http://inventory-service:8000/internal/v1/stock/reserve
+      INVENTORY_SERVICE_RELEASE_URL: http://inventory-service:8000/internal/v1/stock/release
+      USER_SERVICE_DEFAULT_ADDRESS_URL: http://user-service:8000/internal/v1/users
+      MESSAGING_ENABLED: "true"
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: 5672
+      RABBITMQ_USER: ${RABBITMQ_USER:-guest}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-guest}
+      RABBITMQ_VHOST: /
+      RABBITMQ_EXCHANGE: ecommerce.events
+      RABBITMQ_QUEUE: order.events
+    depends_on:
+      order-service:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - micro-ecommerce
+
+  order-outbox:
+    build:
+      context: .
+      dockerfile: services/order-service/Dockerfile
+    container_name: micro-ecommerce-order-outbox
+    restart: unless-stopped
+    command: ["sh", "-c", "while true; do php artisan messaging:outbox-flush; sleep 2; done"]
+    environment:
+      APP_NAME: "Order Outbox"
+      APP_ENV: local
+      APP_DEBUG: "true"
+      LOG_CHANNEL: stderr
+      LOG_STDERR_FORMATTER: Monolog\Formatter\JsonFormatter
+      DB_CONNECTION: mysql
+      DB_HOST: mysql
+      DB_PORT: 3306
+      DB_DATABASE: order_db
+      DB_USERNAME: ${MYSQL_USER:-ecommerce}
+      DB_PASSWORD: ${MYSQL_PASSWORD:-ecommerce_secret}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      CACHE_STORE: redis
+      SESSION_DRIVER: array
+      QUEUE_CONNECTION: sync
+      MESSAGING_ENABLED: "true"
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: 5672
+      RABBITMQ_USER: ${RABBITMQ_USER:-guest}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-guest}
+      RABBITMQ_VHOST: /
+      RABBITMQ_EXCHANGE: ecommerce.events
+    depends_on:
+      order-service:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - micro-ecommerce
+
+  payment-outbox:
+    build:
+      context: .
+      dockerfile: services/payment-service/Dockerfile
+    container_name: micro-ecommerce-payment-outbox
+    restart: unless-stopped
+    command: ["sh", "-c", "while true; do php artisan messaging:outbox-flush; sleep 2; done"]
+    environment:
+      APP_NAME: "Payment Outbox"
+      APP_ENV: local
+      APP_DEBUG: "true"
+      LOG_CHANNEL: stderr
+      LOG_STDERR_FORMATTER: Monolog\Formatter\JsonFormatter
+      DB_CONNECTION: mysql
+      DB_HOST: mysql
+      DB_PORT: 3306
+      DB_DATABASE: payment_db
+      DB_USERNAME: ${MYSQL_USER:-ecommerce}
+      DB_PASSWORD: ${MYSQL_PASSWORD:-ecommerce_secret}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      CACHE_STORE: redis
+      SESSION_DRIVER: array
+      QUEUE_CONNECTION: sync
+      MESSAGING_ENABLED: "true"
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: 5672
+      RABBITMQ_USER: ${RABBITMQ_USER:-guest}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-guest}
+      RABBITMQ_VHOST: /
+      RABBITMQ_EXCHANGE: ecommerce.events
+    depends_on:
+      payment-service:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - micro-ecommerce
+
+  mysql-exporter:
+    image: prom/mysqld-exporter:v0.15.1
+    container_name: micro-ecommerce-mysql-exporter
+    restart: unless-stopped
+    environment:
+      DATA_SOURCE_NAME: "root:${MYSQL_ROOT_PASSWORD:-secret}@(mysql:3306)/"
+    ports:
+      - "${MYSQL_EXPORTER_PORT:-9104}:9104"
+    depends_on:
+      mysql:
+        condition: service_healthy
+    networks:
+      - micro-ecommerce
+
+  redis-exporter:
+    image: oliver006/redis_exporter:v1.62.0
+    container_name: micro-ecommerce-redis-exporter
+    restart: unless-stopped
+    environment:
+      REDIS_ADDR: redis:6379
+    ports:
+      - "${REDIS_EXPORTER_PORT:-9121}:9121"
+    depends_on:
+      redis:
+        condition: service_healthy
+    networks:
+      - micro-ecommerce
+
+  blackbox-exporter:
+    image: prom/blackbox-exporter:v0.25.0
+    container_name: micro-ecommerce-blackbox-exporter
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/blackbox/blackbox.yml
+    ports:
+      - "${BLACKBOX_EXPORTER_PORT:-9115}:9115"
+    volumes:
+      - ./infrastructure/docker/prometheus/blackbox.yml:/etc/blackbox/blackbox.yml:ro
+    networks:
+      - micro-ecommerce
+
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    container_name: micro-ecommerce-prometheus
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=15d
+      - --web.enable-lifecycle
+    ports:
+      - "${PROMETHEUS_PORT:-9090}:9090"
+    volumes:
+      - ./infrastructure/docker/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./infrastructure/docker/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - prometheus_data:/prometheus
+    networks:
+      - micro-ecommerce
+
+  grafana:
+    image: grafana/grafana:11.3.0
+    container_name: micro-ecommerce-grafana
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      GF_USERS_DEFAULT_THEME: light
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+    ports:
+      - "${GRAFANA_PORT:-3002}:3000"
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./infrastructure/docker/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./infrastructure/docker/grafana/dashboards:/etc/grafana/dashboards:ro
+    depends_on:
+      - prometheus
+    networks:
+      - micro-ecommerce
+
+networks:
+  micro-ecommerce:
+    driver: bridge
+    name: micro-ecommerce-network
+
+volumes:
+  mysql_data:
+    name: micro-ecommerce-mysql-data
+  redis_data:
+    name: micro-ecommerce-redis-data
+  rabbitmq_data:
+    name: micro-ecommerce-rabbitmq-data
+  minio_data:
+    name: micro-ecommerce-minio-data
+  opensearch_data:
+    name: micro-ecommerce-opensearch-data
+  prometheus_data:
+    name: micro-ecommerce-prometheus-data
+  grafana_data:
+    name: micro-ecommerce-grafana-data

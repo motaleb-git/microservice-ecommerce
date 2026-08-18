@@ -1,0 +1,23 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Providers;
+
+use App\Events\CartCheckedOut;
+use App\Listeners\LogCartEventPayload;
+use Illuminate\Support\Facades\Event;
+use Illuminate\Support\ServiceProvider;
+
+class AppServiceProvider extends ServiceProvider
+{
+    public function register(): void
+    {
+        //
+    }
+
+    public function boot(): void
+    {
+        Event::listen(CartCheckedOut::class, [LogCartEventPayload::class, 'handleCartCheckedOut']);
+    }
+}

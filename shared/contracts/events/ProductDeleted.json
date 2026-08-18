@@ -1,0 +1,22 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "ProductDeleted",
+  "description": "Published when a product is deleted from the catalog",
+  "type": "object",
+  "required": ["event", "event_id", "occurred_at", "version", "data"],
+  "properties": {
+    "event": { "type": "string", "const": "ProductDeleted" },
+    "event_id": { "type": "string", "format": "uuid" },
+    "occurred_at": { "type": "string", "format": "date-time" },
+    "version": { "type": "integer", "const": 1 },
+    "correlation_id": { "type": "string", "format": "uuid" },
+    "data": {
+      "type": "object",
+      "required": ["product_id"],
+      "properties": {
+        "product_id": { "type": "string", "format": "uuid" },
+        "sku": { "type": "string" }
+      }
+    }
+  }
+}

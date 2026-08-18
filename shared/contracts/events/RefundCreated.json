@@ -1,0 +1,27 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "RefundCreated",
+  "description": "Published when a refund is processed",
+  "type": "object",
+  "required": ["event", "event_id", "occurred_at", "version", "data"],
+  "properties": {
+    "event": { "type": "string", "const": "RefundCreated" },
+    "event_id": { "type": "string", "format": "uuid" },
+    "occurred_at": { "type": "string", "format": "date-time" },
+    "version": { "type": "integer", "const": 1 },
+    "correlation_id": { "type": "string", "format": "uuid" },
+    "data": {
+      "type": "object",
+      "required": ["refund_id", "payment_id", "order_id", "amount"],
+      "properties": {
+        "refund_id": { "type": "string", "format": "uuid" },
+        "payment_id": { "type": "string", "format": "uuid" },
+        "order_id": { "type": "string", "format": "uuid" },
+        "amount": { "type": "number" },
+        "currency": { "type": "string", "default": "USD" },
+        "reason": { "type": "string" },
+        "gateway_refund_id": { "type": "string" }
+      }
+    }
+  }
+}

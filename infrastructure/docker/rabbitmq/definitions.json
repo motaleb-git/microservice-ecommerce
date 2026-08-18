@@ -1,0 +1,232 @@
+{
+  "rabbit_version": "3.13.0",
+  "rabbitmq_version": "3.13.0",
+  "users": [],
+  "vhosts": [
+    { "name": "/" }
+  ],
+  "permissions": [],
+  "topic_permissions": [],
+  "parameters": [],
+  "global_parameters": [],
+  "policies": [],
+  "exchanges": [
+    {
+      "name": "ecommerce.events",
+      "vhost": "/",
+      "type": "topic",
+      "durable": true,
+      "auto_delete": false,
+      "internal": false,
+      "arguments": {}
+    }
+  ],
+  "queues": [
+    {
+      "name": "notification.events",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-dead-letter-exchange": "",
+        "x-dead-letter-routing-key": "notification.events.dlq"
+      }
+    },
+    {
+      "name": "notification.events.dlq",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "analytics.events",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-dead-letter-exchange": "",
+        "x-dead-letter-routing-key": "analytics.events.dlq"
+      }
+    },
+    {
+      "name": "analytics.events.dlq",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "search.events",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-dead-letter-exchange": "",
+        "x-dead-letter-routing-key": "search.events.dlq"
+      }
+    },
+    {
+      "name": "search.events.dlq",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "user.events",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-dead-letter-exchange": "",
+        "x-dead-letter-routing-key": "user.events.dlq"
+      }
+    },
+    {
+      "name": "user.events.dlq",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "order.events",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-dead-letter-exchange": "",
+        "x-dead-letter-routing-key": "order.events.dlq"
+      }
+    },
+    {
+      "name": "order.events.dlq",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "inventory.events",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-dead-letter-exchange": "",
+        "x-dead-letter-routing-key": "inventory.events.dlq"
+      }
+    },
+    {
+      "name": "inventory.events.dlq",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "coupon.events",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-dead-letter-exchange": "",
+        "x-dead-letter-routing-key": "coupon.events.dlq"
+      }
+    },
+    {
+      "name": "coupon.events.dlq",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "catalog.events",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-dead-letter-exchange": "",
+        "x-dead-letter-routing-key": "catalog.events.dlq"
+      }
+    },
+    {
+      "name": "catalog.events.dlq",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "media.events",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-dead-letter-exchange": "",
+        "x-dead-letter-routing-key": "media.events.dlq"
+      }
+    },
+    {
+      "name": "media.events.dlq",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    }
+  ],
+  "bindings": [
+    { "source": "ecommerce.events", "vhost": "/", "destination": "notification.events", "destination_type": "queue", "routing_key": "auth.user_registered", "arguments": {} },
+    { "source": "ecommerce.events", "vhost": "/", "destination": "notification.events", "destination_type": "queue", "routing_key": "auth.password_reset", "arguments": {} },
+    { "source": "ecommerce.events", "vhost": "/", "destination": "notification.events", "destination_type": "queue", "routing_key": "order.created", "arguments": {} },
+    { "source": "ecommerce.events", "vhost": "/", "destination": "notification.events", "destination_type": "queue", "routing_key": "order.cancelled", "arguments": {} },
+    { "source": "ecommerce.events", "vhost": "/", "destination": "notification.events", "destination_type": "queue", "routing_key": "payment.succeeded", "arguments": {} },
+    { "source": "ecommerce.events", "vhost": "/", "destination": "notification.events", "destination_type": "queue", "routing_key": "payment.failed", "arguments": {} },
+    { "source": "ecommerce.events", "vhost": "/", "destination": "notification.events", "destination_type": "queue", "routing_key": "payment.refund_created", "arguments": {} },
+    { "source": "ecommerce.events", "vhost": "/", "destination": "notification.events", "destination_type": "queue", "routing_key": "shipping.order_shipped", "arguments": {} },
+    { "source": "ecommerce.events", "vhost": "/", "destination": "notification.events", "destination_type": "queue", "routing_key": "shipping.order_delivered", "arguments": {} },
+    { "source": "ecommerce.events", "vhost": "/", "destination": "notification.events", "destination_type": "queue", "routing_key": "inventory.stock_deducted", "arguments": {} },
+    { "source": "ecommerce.events", "vhost": "/", "destination": "notification.events", "destination_type": "queue", "routing_key": "inventory.low_stock_alert", "arguments": {} },
+    { "source": "ecommerce.events", "vhost": "/", "destination": "notification.events", "destination_type": "queue", "routing_key": "review.created", "arguments": {} },
+
+    { "source": "ecommerce.events", "vhost": "/", "destination": "analytics.events", "destination_type": "queue", "routing_key": "auth.user_registered", "arguments": {} },
+    { "source": "ecommerce.events", "vhost": "/", "destination": "analytics.events", "destination_type": "queue", "routing_key": "order.created", "arguments": {} },
+    { "source": "ecommerce.events", "vhost": "/", "destination": "analytics.events", "destination_type": "queue", "routing_key": "order.cancelled", "arguments": {} },
+    { "source": "ecommerce.events", "vhost": "/", "destination": "analytics.events", "destination_type": "queue", "routing_key": "payment.succeeded", "arguments": {} },
+    { "source": "ecommerce.events", "vhost": "/", "destination": "analytics.events", "destination_type": "queue", "routing_key": "payment.failed", "arguments": {} },
+    { "source": "ecommerce.events", "vhost": "/", "destination": "analytics.events", "destination_type": "queue", "routing_key": "payment.refund_created", "arguments": {} },
+    { "source": "ecommerce.events", "vhost": "/", "destination": "analytics.events", "destination_type": "queue", "routing_key": "catalog.product_created", "arguments": {} },
+    { "source": "ecommerce.events", "vhost": "/", "destination": "analytics.events", "destination_type": "queue", "routing_key": "coupon.applied", "arguments": {} },
+    { "source": "ecommerce.events", "vhost": "/", "destination": "analytics.events", "destination_type": "queue", "routing_key": "review.created", "arguments": {} },
+    { "source": "ecommerce.events", "vhost": "/", "destination": "analytics.events", "destination_type": "queue", "routing_key": "shipping.order_shipped", "arguments": {} },
+
+    { "source": "ecommerce.events", "vhost": "/", "destination": "search.events", "destination_type": "queue", "routing_key": "catalog.product_created", "arguments": {} },
+    { "source": "ecommerce.events", "vhost": "/", "destination": "search.events", "destination_type": "queue", "routing_key": "catalog.product_updated", "arguments": {} },
+    { "source": "ecommerce.events", "vhost": "/", "destination": "search.events", "destination_type": "queue", "routing_key": "catalog.product_deleted", "arguments": {} },
+
+    { "source": "ecommerce.events", "vhost": "/", "destination": "user.events", "destination_type": "queue", "routing_key": "auth.user_registered", "arguments": {} },
+
+    { "source": "ecommerce.events", "vhost": "/", "destination": "order.events", "destination_type": "queue", "routing_key": "payment.created", "arguments": {} },
+    { "source": "ecommerce.events", "vhost": "/", "destination": "order.events", "destination_type": "queue", "routing_key": "payment.succeeded", "arguments": {} },
+    { "source": "ecommerce.events", "vhost": "/", "destination": "order.events", "destination_type": "queue", "routing_key": "payment.failed", "arguments": {} },
+    { "source": "ecommerce.events", "vhost": "/", "destination": "order.events", "destination_type": "queue", "routing_key": "payment.refund_created", "arguments": {} },
+    { "source": "ecommerce.events", "vhost": "/", "destination": "order.events", "destination_type": "queue", "routing_key": "shipping.shipment_created", "arguments": {} },
+    { "source": "ecommerce.events", "vhost": "/", "destination": "order.events", "destination_type": "queue", "routing_key": "shipping.order_shipped", "arguments": {} },
+    { "source": "ecommerce.events", "vhost": "/", "destination": "order.events", "destination_type": "queue", "routing_key": "shipping.order_delivered", "arguments": {} },
+    { "source": "ecommerce.events", "vhost": "/", "destination": "order.events", "destination_type": "queue", "routing_key": "inventory.stock_reserved", "arguments": {} },
+    { "source": "ecommerce.events", "vhost": "/", "destination": "order.events", "destination_type": "queue", "routing_key": "inventory.stock_released", "arguments": {} },
+    { "source": "ecommerce.events", "vhost": "/", "destination": "order.events", "destination_type": "queue", "routing_key": "cart.checked_out", "arguments": {} },
+    { "source": "ecommerce.events", "vhost": "/", "destination": "order.events", "destination_type": "queue", "routing_key": "coupon.applied", "arguments": {} },
+
+    { "source": "ecommerce.events", "vhost": "/", "destination": "inventory.events", "destination_type": "queue", "routing_key": "order.created", "arguments": {} },
+    { "source": "ecommerce.events", "vhost": "/", "destination": "inventory.events", "destination_type": "queue", "routing_key": "order.cancelled", "arguments": {} },
+    { "source": "ecommerce.events", "vhost": "/", "destination": "inventory.events", "destination_type": "queue", "routing_key": "payment.succeeded", "arguments": {} },
+    { "source": "ecommerce.events", "vhost": "/", "destination": "inventory.events", "destination_type": "queue", "routing_key": "payment.failed", "arguments": {} },
+
+    { "source": "ecommerce.events", "vhost": "/", "destination": "coupon.events", "destination_type": "queue", "routing_key": "order.cancelled", "arguments": {} },
+
+    { "source": "ecommerce.events", "vhost": "/", "destination": "catalog.events", "destination_type": "queue", "routing_key": "review.created", "arguments": {} },
+    { "source": "ecommerce.events", "vhost": "/", "destination": "media.events", "destination_type": "queue", "routing_key": "catalog.product_deleted", "arguments": {} }
+  ]
+}

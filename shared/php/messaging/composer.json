@@ -1,0 +1,29 @@
+{
+  "name": "micro-ecommerce/messaging",
+  "description": "RabbitMQ event envelope publisher and consumer for micro-ecommerce services",
+  "type": "library",
+  "version": "1.0.0",
+  "license": "MIT",
+  "require": {
+    "php": "^8.2",
+    "php-amqplib/php-amqplib": "^3.7"
+  },
+  "require-dev": {
+    "phpunit/phpunit": "^11.5"
+  },
+  "autoload": {
+    "psr-4": {
+      "MicroEcommerce\\Messaging\\": "src/"
+    }
+  },
+  "autoload-dev": {
+    "psr-4": {
+      "MicroEcommerce\\Messaging\\Tests\\": "tests/"
+    }
+  },
+  "scripts": {
+    "test": "phpunit"
+  },
+  "minimum-stability": "stable",
+  "prefer-stable": true
+}

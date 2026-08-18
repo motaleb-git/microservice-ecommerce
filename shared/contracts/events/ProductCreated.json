@@ -1,0 +1,27 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "ProductCreated",
+  "description": "Published when a new product is created in the catalog",
+  "type": "object",
+  "required": ["event", "event_id", "occurred_at", "version", "data"],
+  "properties": {
+    "event": { "type": "string", "const": "ProductCreated" },
+    "event_id": { "type": "string", "format": "uuid" },
+    "occurred_at": { "type": "string", "format": "date-time" },
+    "version": { "type": "integer", "const": 1 },
+    "correlation_id": { "type": "string", "format": "uuid" },
+    "data": {
+      "type": "object",
+      "required": ["product_id", "name", "sku", "price", "status"],
+      "properties": {
+        "product_id": { "type": "string", "format": "uuid" },
+        "name": { "type": "string" },
+        "sku": { "type": "string" },
+        "price": { "type": "number" },
+        "category_id": { "type": "string", "format": "uuid" },
+        "brand_id": { "type": "string", "format": "uuid" },
+        "status": { "type": "string", "enum": ["active", "inactive", "draft"] }
+      }
+    }
+  }
+}
